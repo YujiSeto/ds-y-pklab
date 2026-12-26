@@ -53,6 +53,7 @@ struct Input {
 
 struct Config {
     std::string scanRoot = "/";          // where .sav files are searched
+    std::string fallbackScanRoot;        // optional fallback (e.g. "/" on DS if /roms has none)
     std::string dataDir = "/PKTOOL";     // backups live here
     // Sprite pack locations, searched in order (default: <dataDir>/sprites).
     std::vector<std::string> spriteDirs;
@@ -69,7 +70,9 @@ struct Config {
     bool hardwareFade = false;
     // Free heap in bytes (DS only; null elsewhere). Shown in the About box.
     size_t (*freeMemory)() = nullptr;
-    std::string version = "1.2.0";
+    // Inherited DS Y theme (from /_pico/config.json; overridden if set in settings.ini).
+    bool darkTheme = true;
+    std::string version = "1.0.0";
 };
 
 class App {
@@ -102,6 +105,7 @@ public:
     bool animating() const { return fadeLeft_ > 0 || easing_; }
     bool animationsEnabled() const { return settings_.animations; }
     void setAnimations(bool on) { settings_.animations = on; }
+    bool isDarkTheme() const { return settings_.darkTheme; }
 
 private:
     enum class Screen : uint8_t { Home, Browser, SaveMenu, Box, Edit, Backups, Picker, Bank, Keyboard, Trainer, Bag, ItemPicker, Ribbons, Settings, Gifts };

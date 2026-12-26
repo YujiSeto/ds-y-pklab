@@ -61,6 +61,8 @@ const char* genderText(pokemon::Gender gender) {
 
 // A neutral capsule emblem used when no sprite pack is installed.
 void drawBallEmblem(Canvas& c, int cx, int cy, int r, Color top, Color bottom) {
+    const Color ring = rgb(22, 25, 32);
+    const Color btn = rgb(246, 248, 252);
     c.fillCircle(cx, cy, r, bottom);
     for (int dy = -r; dy < 0; ++dy) {
         for (int dx = -r; dx <= r; ++dx) {
@@ -69,10 +71,10 @@ void drawBallEmblem(Canvas& c, int cx, int cy, int r, Color top, Color bottom) {
             }
         }
     }
-    c.hline(cx - r, cy, 2 * r + 1, kTitleBar);
-    c.circle(cx, cy, r, kTitleBar);
-    c.fillCircle(cx, cy, std::max(1, r / 3), kText);
-    c.circle(cx, cy, std::max(1, r / 3), kTitleBar);
+    c.hline(cx - r, cy, 2 * r + 1, ring);
+    c.circle(cx, cy, r, ring);
+    c.fillCircle(cx, cy, std::max(1, r / 3), btn);
+    c.circle(cx, cy, std::max(1, r / 3), ring);
 }
 
 // Stable per-species colour for placeholder icons.
@@ -664,7 +666,9 @@ App::App(Config config)
         config_.assetDirs.empty() ? std::vector<std::string>{config_.dataDir} : config_.assetDirs;
     data::setLanguageDirs(assets);
     gfx::openCjkFont(assets);
+    settings_.darkTheme = config_.darkTheme;
     io::loadSettings(settingsPath(), settings_);
+    detail::applyTheme(settings_.darkTheme);
     if (!data::setNameLanguage(settings_.language)) {  // pack missing: English
         data::setNameLanguage(data::kLangEnglish);
         settings_.language = data::kLangEnglish;
@@ -845,6 +849,9 @@ void App::runPending() {
         case Pending::Scan:
             // A rescan (Y) only reads the files that changed since the last one.
             saveFiles_ = saves::findPokemonSaves(config_.scanRoot, 3, &saveFiles_);
+            if (saveFiles_.empty() && !config_.fallbackScanRoot.empty() && config_.fallbackScanRoot != config_.scanRoot) {
+                saveFiles_ = saves::findPokemonSaves(config_.fallbackScanRoot, 3, &saveFiles_);
+            }
             scanned_ = true;
             browserCursor_ = 0;
             browserScroll_ = 0;
@@ -1040,6 +1047,14 @@ bool App::updateHome(const Input& in) {
     if (in.repeated & kKeyLeft) homeCursor_ = (homeCursor_ & 2) | ((homeCursor_ + 1) & 1);
     if (in.repeated & kKeyRight) homeCursor_ = (homeCursor_ & 2) | ((homeCursor_ + 1) & 1);
     if (in.repeated & (kKeyUp | kKeyDown)) homeCursor_ ^= 2;
+    if (in.pressed & kKeySelect) {
+        settings_.darkTheme = !settings_.darkTheme;
+        detail::applyTheme(settings_.darkTheme);
+        if (io::saveSettings(settingsPath(), settings_) == io::WriteResult::Ok) {
+            setSaved_ = settings_;
+        }
+        return true;
+    }
     if (in.pressed & kKeyStart) return false;
     if (!activate) {
         return true;
@@ -1886,7 +1901,7 @@ void App::drawKeyboard(Canvas& top, Canvas& bottom) {
         int x = x0 + (key % kKbColumns) * (keyW + 1);
         int y = y0 + (key / kKbColumns) * (keyH + 2);
         bool selected = key == kbKey_;
-        bottom.roundRect(x, y, keyW, keyH, selected ? kAccent : kBorder, selected ? rgb(28, 58, 110) : kPanel);
+        bottom.roundRect(x, y, keyW, keyH, selected ? kAccent : kBorder, selected ? kSelectedRow : kPanel);
         bottom.text(kFontLarge, x, y + 4, keyW, Align::Center, keyboardChar(kbKind_, kbPage_, key), kText);
         zones_.push_back({x, y, keyW, keyH, kZoneItem + key});
     }
@@ -1899,7 +1914,7 @@ void App::drawKeyboard(Canvas& top, Canvas& bottom) {
         int key = kKbCharKeys + k;
         bool selected = key == kbKey_;
         Color border = k == kKbOk ? kGreen : selected ? kAccent : kBorder;
-        bottom.roundRect(x, y, w2, keyH, border, selected ? rgb(28, 58, 110) : kPanelDark);
+        bottom.roundRect(x, y, w2, keyH, border, selected ? kSelectedRow : kPanelDark);
         bottom.text(kFontSmall, x, y + 6, w2, Align::Center, k == kKbCase ? caseLabel : kKbSpecialLabels[k], k == kKbOk ? kGreen : kText);
         zones_.push_back({x, y, w2, keyH, kZoneItem + key});
     }
@@ -2471,7 +2486,7 @@ void App::drawChrome(Canvas& c, const std::string& status, const std::string& ba
                      Color statusColor) {
     c.grid(0, kBodyTop, gfx::kScreenWidth, gfx::kScreenHeight - kBodyTop, kBackground, kGridLine, 12);
     c.fillRect(0, 0, gfx::kScreenWidth, kTitleHeight, kTitleBar);
-    c.text(kFontLarge, 0, 0, gfx::kScreenWidth, Align::Center, "PKTool", kText);
+    c.text(kFontLarge, 0, 0, gfx::kScreenWidth, Align::Center, "DS Y PKLab", kText);
     c.hline(10, kTitleHeight - 2, gfx::kScreenWidth - 20, kAccent);
     c.fillRect(0, kStatusTop, gfx::kScreenWidth, kStatusHeight, kStatusBar);
     c.hline(0, kBodyTop - 1, gfx::kScreenWidth, kBorder);
@@ -2517,10 +2532,10 @@ void App::drawHints(Canvas& c, const std::vector<std::pair<std::string, std::str
         }
         if (hints[i].first == "+") {
             // D-pad glyph.
-            c.fillRect(x + 4, y + 2, 3, 7, kTitleBar);
-            c.fillRect(x + 2, y + 4, 7, 3, kTitleBar);
+            c.fillRect(x + 4, y + 2, 3, 7, kHintPillText);
+            c.fillRect(x + 2, y + 4, 7, 3, kHintPillText);
         } else {
-            c.text(kFontSmall, x, y - 1, badge, Align::Center, hints[i].first, kTitleBar);
+            c.text(kFontSmall, x, y - 1, badge, Align::Center, hints[i].first, kHintPillText);
         }
         c.text(kFontSmall, x + badge + 3, y - 1, hints[i].second, kText);
         if (i < ids.size() && ids[i] > 0) {
@@ -2691,7 +2706,7 @@ void App::drawList(Canvas& c, const std::vector<std::string>& rows, int cursor, 
         const int ry = y + i * rowHeight;
         if (scroll + i != cursor && (scroll + i) % 2 == 0) c.fillRect(x + 1, ry, w - 2, rowHeight - 1, kPanelDark);
     }
-    if (selectedVisible) c.roundRect(x, barY, w, rowHeight - 1, kAccent, rgb(28, 58, 110));
+    if (selectedVisible) c.roundRect(x, barY, w, rowHeight - 1, kAccent, kSelectedRow);
     for (int i = 0; i < shown; ++i) {  // texts and touch zones
         const int index = scroll + i;
         const int ry = y + i * rowHeight;
@@ -2884,24 +2899,26 @@ void App::drawSummary(Canvas& c, const pokemon::Pokemon* p, bool badData, bool b
 // Drawing: screens
 
 void App::drawHome(Canvas& top, Canvas& bottom) {
-    drawChrome(top, "PKTool  \xE2\x80\xA2  " + std::string(config_.storageReady ? "SD card ready" : "No SD card"), "", 0);
+    drawChrome(top, "DS Y PKLab  \xE2\x80\xA2  " + std::string(config_.storageReady ? "SD card ready" : "No SD card"),
+               settings_.darkTheme ? "Dark" : "Light", kAccent);
     // Logo.
-    drawBallEmblem(top, 128, 78, 26, kRed, kText);
-    top.text(kFontLarge, 0, 110, gfx::kScreenWidth, Align::Center, "PKTool", kText);
-    top.text(kFontSmall, 0, 130, gfx::kScreenWidth, Align::Center, "Pok\xC3\xA9mon save editor for Nintendo DS", kMuted);
+    drawBallEmblem(top, 128, 78, 26, kRed, rgb(246, 248, 252));
+    top.text(kFontLarge, 0, 110, gfx::kScreenWidth, Align::Center, "DS Y PKLab", kText);
+    top.text(kFontSmall, 0, 130, gfx::kScreenWidth, Align::Center, "DS Y Ecosystem  \xC2\xB7  Gen I-V Save Lab", kMuted);
     top.text(kFontSmall, 0, 144, gfx::kScreenWidth, Align::Center, "Gen I \xC2\xB7 II \xC2\xB7 III \xC2\xB7 IV \xC2\xB7 V", kDim);
     top.text(kFontSmall, 0, 174, gfx::kScreenWidth - 6, Align::Right, "v" + config_.version, kDim);
 
     bottom.grid(0, 0, gfx::kScreenWidth, kHintTop, kBackground, kGridLine, 12);
     struct Tile {
         const char* label;
-        const char* caption;
+        std::string caption;
     };
+    std::string browseCap = config_.scanRoot == "/" ? "Browse your saves" : ("Browse " + config_.scanRoot);
     const Tile tiles[] = {
-        {"Open save", "Browse your saves"},
+        {"Open save", browseCap},
         {"Backups", "Restore a save"},
-        {"Bank", "Pok\xC3\xA9mon on the SD"},
-        {"Settings", "Options and About"},
+        {"Bank", "SD Card Box Bank"},
+        {"Settings", "Theme & Options"},
     };
     for (int i = 0; i < 4; ++i) {
         int x = 8 + (i % 2) * 124;
@@ -2916,9 +2933,9 @@ void App::drawHome(Canvas& top, Canvas& bottom) {
         Color ink = disabled ? kDim : kText;
         switch (i) {
             case 0:  // cartridge
-                bottom.roundRect(cx - 14, cy - 16, 28, 30, ink, rgb(40, 60, 120));
-                bottom.fillRect(cx - 9, cy - 11, 18, 14, rgb(120, 110, 220));
-                drawBallEmblem(bottom, cx, cy - 4, 5, kRed, kText);
+                bottom.roundRect(cx - 14, cy - 16, 28, 30, ink, kCartBody);
+                bottom.fillRect(cx - 9, cy - 11, 18, 14, kCartLabel);
+                drawBallEmblem(bottom, cx, cy - 4, 5, kRed, rgb(246, 248, 252));
                 break;
             case 1:  // clock
                 bottom.circle(cx, cy - 2, 14, ink);
@@ -2942,7 +2959,7 @@ void App::drawHome(Canvas& top, Canvas& bottom) {
         bottom.text(kFontSmall, x, y + 61, w, Align::Center, tiles[i].caption, disabled ? kDim : kMuted);
         zones_.push_back({x, y, w, h, kZoneItem + i});
     }
-    drawHints(bottom, {{"A", "Open"}, {"+", "Move"}, {"START", "Exit"}}, {kKeyA, 0, kKeyStart});
+    drawHints(bottom, {{"A", "Open"}, {"SEL", "Theme"}, {"START", "Exit"}}, {kKeyA, kKeySelect, kKeyStart});
 }
 
 void App::drawBrowser(Canvas& top, Canvas& bottom) {
@@ -2950,7 +2967,7 @@ void App::drawBrowser(Canvas& top, Canvas& bottom) {
     top.roundRect(4, kBodyTop + 3, 248, 150, kBorder, kPanel);
     if (saveFiles_.empty()) {
         top.text(kFontLarge, 4, 70, 248, Align::Center, "No Pok\xC3\xA9mon saves found", kText);
-        top.text(kFontSmall, 4, 92, 248, Align::Center, "PKTool looks for Gen I to V", kMuted);
+        top.text(kFontSmall, 4, 92, 248, Align::Center, "DS Y PKLab looks for Gen I to V", kMuted);
         top.text(kFontSmall, 4, 103, 248, Align::Center, ".sav files up to three", kMuted);
         top.text(kFontSmall, 4, 114, 248, Align::Center, "folders deep on the SD card.", kMuted);
     } else {
@@ -3013,7 +3030,7 @@ void App::drawBrowser(Canvas& top, Canvas& bottom) {
         int y = 19 + i * (rowH + 1);
         bool selected = index == browserCursor_;
         if (selected) {
-            bottom.roundRect(8, y, 236, rowH, kAccent, rgb(28, 58, 110));
+            bottom.roundRect(8, y, 236, rowH, kAccent, kSelectedRow);
         } else {
             bottom.fillRect(9, y, 234, rowH, kPanelDark);
         }
@@ -3278,7 +3295,7 @@ void App::drawBox(Canvas& top, Canvas& bottom) {
             int ry = y + 3 + static_cast<int>(i) * kRow;
             bool selected = static_cast<int>(i) == menuCursor_;
             MenuAction a = menuItems_[i];
-            if (selected) bottom.roundRect(x + 3, ry, w - 6, kRow - 1, kAccent, rgb(28, 58, 110));
+            if (selected) bottom.roundRect(x + 3, ry, w - 6, kRow - 1, kAccent, kSelectedRow);
             Color color = selected ? kText : a == MenuAction::Release ? kRed : kMuted;
             bottom.text(kFontSmall, x + 8, ry, w - 12, Align::Left, menuLabel(static_cast<int>(a)), color);
             zones_.push_back({x + 3, ry, w - 6, kRow, kZoneItem + static_cast<int>(i)});
@@ -3334,7 +3351,7 @@ void App::drawEdit(Canvas& top, Canvas& bottom) {
         bool selected = field == e.field;
         bool changed = fieldValue(e.current, field) != fieldValue(e.original, field);
         if (selected) {
-            bottom.roundRect(x, ry, w, rowH, kAccent, rgb(28, 58, 110));
+            bottom.roundRect(x, ry, w, rowH, kAccent, kSelectedRow);
         } else {
             bottom.fillRect(x + 1, ry, w - 2, rowH, kPanelDark);
         }
@@ -3420,7 +3437,7 @@ void App::drawPicker(Canvas& top, Canvas& bottom) {
         const int menuId = addMenuIds_[static_cast<size_t>(pickerCursor_)];
         top.text(kFontLarge, 12, 44, 232, Align::Left, kAddMenuRows[menuId], kText);
         static const char* const kHelp[][4] = {
-            {"Pick a species. PKTool gives it a real", "encounter from your game, its moves",
+            {"Pick a species. DS Y PKLab gives it a real", "encounter from your game, its moves",
              "and a PID/IVs the game could make.", "Then edit level, nature, moves..."},
             {"Sets from .txt files in", "", "(Showdown \"Export\" format, several sets",
              "per file). They are legalized on import."},

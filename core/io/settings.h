@@ -28,9 +28,12 @@ struct Settings {
     bool animations = true;
     // Language of the Pokemon names (game language ID, see core/data/language.h).
     uint8_t language = 2;
+    // DS Y appearance: true = DS Dark (default), false = DS Light.
+    bool darkTheme = true;
 
     bool operator==(const Settings& o) const {
-        return sortById == o.sortById && newLevel == o.newLevel && animations == o.animations && language == o.language;
+        return sortById == o.sortById && newLevel == o.newLevel && animations == o.animations &&
+               language == o.language && darkTheme == o.darkTheme;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };

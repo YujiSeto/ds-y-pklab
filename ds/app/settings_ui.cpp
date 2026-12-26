@@ -17,11 +17,11 @@ using namespace detail;
 
 namespace {
 
-enum SettingsRow { kSetOrder, kSetLevel, kSetLanguage, kSetAnimations, kSetAbout, kSetRowCount };
+enum SettingsRow { kSetOrder, kSetLevel, kSetLanguage, kSetAnimations, kSetTheme, kSetAbout, kSetRowCount };
 
-const char* const kSetLabels[kSetRowCount] = {"Option lists", "New level", "Names", "Animations", "About"};
-const char* const kSetTitles[kSetRowCount] = {"Option lists", "New Pokémon level", "Language of the names", "Animations",
-                                              "About PKTool"};
+const char* const kSetLabels[kSetRowCount] = {"Option lists", "New level", "Names", "Animations", "Appearance", "About"};
+const char* const kSetTitles[kSetRowCount] = {"Option lists", "New Pok\xC3\xA9mon level", "Language of the names", "Animations",
+                                              "Appearance (DS Y Theme)", "About DS Y PKLab"};
 
 int languageIndex(uint8_t language) {
     for (int i = 0; i < data::kNameLanguageCount; ++i) {
@@ -107,10 +107,16 @@ void App::updateSettings(const Input& in) {
         case kSetAnimations:
             if (delta != 0 || bigDelta != 0 || activate) settings_.animations = !settings_.animations;
             break;
+        case kSetTheme:
+            if (delta != 0 || bigDelta != 0 || activate) {
+                settings_.darkTheme = !settings_.darkTheme;
+                detail::applyTheme(settings_.darkTheme);
+            }
+            break;
         default:
             if (activate) {
-                showMessage("About PKTool " + config_.version,
-                            "Pok\xC3\xA9mon save editor for Nintendo DS.\nFree software (GPLv3).\n"
+                showMessage("About DS Y PKLab " + config_.version,
+                            "DS Y Ecosystem fork of PKTool v1.2.0\nby pioacosta (GNU GPLv3).\n"
                             "Save formats based on PKHeX.\n\nNot affiliated with Nintendo,\n"
                             "Game Freak or The Pok\xC3\xA9mon Company." +
                                 (config_.freeMemory ? "\n\nFree memory: " + std::to_string(config_.freeMemory() / 1024) + " KB"
@@ -154,9 +160,15 @@ void App::drawSettings(Canvas& top, Canvas& bottom) {
             lines[2] = "Pok\xC3\xA9mon bobs and screens fade in.";
             lines[3] = "Off: everything appears at once.";
             break;
+        case kSetTheme:
+            lines[0] = "Switch between DS Dark and DS Light.";
+            lines[1] = "Matches DS Y Launcher, Checkpoint";
+            lines[2] = "and Updater (auto-reads _pico/config).";
+            lines[3] = "Tip: press SELECT on Home to toggle.";
+            break;
         default:
-            lines[0] = "Version " + config_.version;
-            lines[1] = "A: show the About box.";
+            lines[0] = "DS Y PKLab v" + config_.version + " (PKTool v1.2.0)";
+            lines[1] = "A: show About & GPLv3 credits.";
             break;
     }
     int y = 62;
@@ -206,6 +218,10 @@ void App::drawSettings(Canvas& top, Canvas& bottom) {
             case kSetAnimations:
                 value = settings_.animations ? "On" : "Off";
                 changed = settings_.animations != setSaved_.animations;
+                break;
+            case kSetTheme:
+                value = settings_.darkTheme ? "DS Dark" : "DS Light";
+                changed = settings_.darkTheme != setSaved_.darkTheme;
                 break;
             default:
                 value = "v" + config_.version;

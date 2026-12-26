@@ -12,9 +12,9 @@ $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>dev
 endif
 
 # Information text in the .nds banner
-GAME_TITLE     := PKTool
-GAME_SUBTITLE1 := Pokemon save editor
-GAME_SUBTITLE2 := github.com/pioacosta/PKTool
+GAME_TITLE     := DS Y PKLab
+GAME_SUBTITLE1 := Gen I-V Save Editor & Bank
+GAME_SUBTITLE2 := YujiSeto (fork of PKTool)
 
 include $(DEVKITARM)/ds_rules
 
@@ -26,7 +26,7 @@ include $(DEVKITARM)/ds_rules
 #   directories must have a unique name.
 # INCLUDES is a list of directories searched for "quoted" includes
 #---------------------------------------------------------------------------------
-TARGET   := PKTool
+TARGET   := DSYPKLab
 BUILD    := build-nds
 SOURCES  := ds ds/app ds/gfx ds/gfx/generated \
             core/util core/text core/data core/data/generated \

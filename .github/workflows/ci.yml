@@ -28,29 +28,29 @@ jobs:
     container: devkitpro/devkitarm:latest
     steps:
       - uses: actions/checkout@v5
-      - name: Build PKTool.nds
+      - name: Build DSYPKLab.nds
         run: make -j "$(nproc)"
       - name: Report sizes (ARM9 code + static data vs the 1.5 MiB budget)
         run: |
           SIZE=/opt/devkitpro/devkitARM/bin/arm-none-eabi-size
-          $SIZE PKTool.elf
+          $SIZE DSYPKLab.elf
           {
             echo "### DS build sizes"
             echo '```'
-            $SIZE PKTool.elf
-            ls -l PKTool.nds
+            $SIZE DSYPKLab.elf
+            ls -l DSYPKLab.nds
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload PKTool.nds
+      - name: Upload DSYPKLab.nds
         uses: actions/upload-artifact@v5
         with:
-          name: PKTool-nds
-          path: PKTool.nds
+          name: DSYPKLab-nds
+          path: DSYPKLab.nds
           if-no-files-found: error
 
   release:
     name: Publish the release
-    # Pushing a tag such as v1.0.0 attaches the built PKTool.nds to a GitHub release.
+    # Pushing a tag such as v1.0.0 attaches the built DSYPKLab.nds to a GitHub release.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [host-tests, nds]
     runs-on: ubuntu-latest
@@ -60,14 +60,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: PKTool-nds
+          name: DSYPKLab-nds
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=.github/release-notes/$GITHUB_REF_NAME.md
           if [ -f "$NOTES" ]; then OPTION="--notes-file $NOTES"; else OPTION="--generate-notes"; fi
-          gh release create "$GITHUB_REF_NAME" PKTool.nds \
+          gh release create "$GITHUB_REF_NAME" DSYPKLab.nds \
             --repo "$GITHUB_REPOSITORY" \
-            --title "PKTool ${GITHUB_REF_NAME#v}" \
+            --title "DS Y PKLab ${GITHUB_REF_NAME#v}" \
             $OPTION

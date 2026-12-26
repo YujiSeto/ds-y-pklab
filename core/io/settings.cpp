@@ -32,6 +32,9 @@ std::string settingsToText(const Settings& settings) {
     if (settings.language != data::kLangEnglish) {
         out += std::string("language=") + data::languageCode(settings.language) + "\n";
     }
+    if (!settings.darkTheme) {
+        out += "theme=light\n";
+    }
     return out;
 }
 
@@ -54,6 +57,9 @@ void parseSettings(const std::string& text, Settings& settings) {
             if (value == "off" || value == "0" || value == "false") settings.animations = false;
         } else if (key == "language") {
             if (uint8_t id = data::languageFromCode(value)) settings.language = id;
+        } else if (key == "theme") {
+            if (value == "dark") settings.darkTheme = true;
+            if (value == "light") settings.darkTheme = false;
         } else if (key == "new_level") {
             if (value.empty() || value.size() > 3) continue;
             int level = 0;

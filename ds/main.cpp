@@ -1,17 +1,22 @@
-// PKTool — Nintendo DS entry point.
+// DS Y PKLab — Nintendo DS entry point (DS Y Ecosystem fork of PKTool, GPLv3).
 //
-// Hardware glue only: sets up two 16-bit bitmap backgrounds, feeds buttons
-// and touch input to ui::App and copies its canvases to VRAM. Everything
-// else lives in ds/app (portable, also rendered on PC by tools/preview).
+// Hardware glue only: sets up two 16-bit bitmap backgrounds, inherits DS Dark /
+// DS Light and gamesFolder from /_pico/config.json on DSpico, feeds buttons and
+// touch input to ui::App and copies its canvases to VRAM.
 
+#include <dirent.h>
 #include <fat.h>
 #include <filesystem.h>
 #include <malloc.h>
 #include <nds.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
+#include <string>
 #include <vector>
 
 #include "ds/app/app.h"
@@ -24,23 +29,72 @@ namespace {
 
 constexpr size_t kScreenBytes = gfx::kScreenWidth * gfx::kScreenHeight * sizeof(uint16_t);
 
-// Canvases render into RAM and are copied to VRAM in one go, so the screen
-// never shows a half-drawn frame.
 uint16_t g_topBuffer[gfx::kScreenWidth * gfx::kScreenHeight] __attribute__((aligned(32)));
 uint16_t g_bottomBuffer[gfx::kScreenWidth * gfx::kScreenHeight] __attribute__((aligned(32)));
 
-// The GBA slot (Slot-2) of a DS or DS Lite: cartridge ROM at 0x08000000 (read
-// 16 bits at a time) and the save chip at 0x0A000000 (8-bit bus). Used by the
-// beta, read-only backup of Gen III cartridges (core/saves/gba_cart).
+bool dirExists(const char* path) {
+    DIR* d = opendir(path);
+    if (d != nullptr) {
+        closedir(d);
+        return true;
+    }
+    return false;
+}
+
+bool fileExists(const char* path) {
+    struct stat st{};
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+std::string readPicoConfigText() {
+    FILE* f = std::fopen("/_pico/config.json", "rb");
+    if (f == nullptr) return {};
+    char buf[1024];
+    size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    return std::string(buf, n);
+}
+
+bool loadDarkThemeFromPico(const std::string& cfg) {
+    if (cfg.empty()) return true;  // default DS Dark
+    if (cfg.find("\"light\"") != std::string::npos || cfg.find("\"Light\"") != std::string::npos ||
+        cfg.find("\"DS Light\"") != std::string::npos) {
+        return false;
+    }
+    return true;
+}
+
+std::string loadGamesFolderFromPico(const std::string& cfg) {
+    auto extractKey = [&](const char* key) -> std::string {
+        std::string needle = std::string("\"") + key + "\"";
+        size_t p = cfg.find(needle);
+        if (p == std::string::npos) return {};
+        p = cfg.find(':', p + needle.size());
+        if (p == std::string::npos) return {};
+        p = cfg.find('"', p + 1);
+        if (p == std::string::npos) return {};
+        size_t e = cfg.find('"', p + 1);
+        if (e == std::string::npos || e <= p + 1) return {};
+        std::string val = cfg.substr(p + 1, e - p - 1);
+        if (!val.empty() && val[0] != '/') val = "/" + val;
+        return val;
+    };
+
+    std::string pref = extractKey("gamesFolder");
+    if (pref.empty()) pref = extractKey("romsFolder");
+    if (!pref.empty() && dirExists(pref.c_str())) return pref;
+    if (dirExists("/roms")) return "/roms";
+    if (dirExists("/games")) return "/games";
+    if (dirExists("/nds")) return "/nds";
+    return "/";
+}
+
 class GbaSlot final : public saves::gba::Bus {
 public:
-    // The ARM9 may only touch the slot between gbacartOpen and gbacartClose:
-    // outside of them the MPU does not map it and any access is a data abort.
-    // gbacartOpen maps it only when it takes ownership itself, so it must not be
-    // combined with sysSetCartOwner. The mapping is uncached.
     bool open() override {
         if (!gbacartOpen()) return false;
-        gbacartSetTiming(GBA_WAIT_SRAM_MASK, GBA_WAIT_SRAM_18);  // slowest save-chip access, safe for flash
+        gbacartSetTiming(GBA_WAIT_SRAM_MASK, GBA_WAIT_SRAM_18);
         return true;
     }
     void close() override { gbacartClose(); }
@@ -54,15 +108,13 @@ public:
 
 GbaSlot g_gbaSlot;
 
-// The screen fade-in is blended by the 2D engines (free) instead of the CPU:
-// BG3 (the bitmap) over the backdrop, which holds the background colour.
-void applyFade(int alpha) {  // alpha 0-32: weight of the background colour
+void applyFade(int alpha) {
     if (alpha <= 0) {
         REG_BLDCNT = 0;
         REG_BLDCNT_SUB = 0;
         return;
     }
-    const int evb = alpha / 2;  // the hardware weights go 0-16
+    const int evb = alpha / 2;
     const uint16_t weights = static_cast<uint16_t>((16 - evb) | (evb << 8));
     REG_BLDCNT = BLEND_ALPHA | BLEND_SRC_BG3 | BLEND_DST_BACKDROP;
     REG_BLDCNT_SUB = BLEND_ALPHA | BLEND_SRC_BG3 | BLEND_DST_BACKDROP;
@@ -77,21 +129,16 @@ void present(uint16_t* topVram, uint16_t* bottomVram) {
     dmaCopy(g_bottomBuffer, bottomVram, kScreenBytes);
 }
 
-// Free heap: what malloc has handed back plus what it can still grow into.
 size_t freeMemory() {
     struct mallinfo info = mallinfo();
     return static_cast<size_t>(info.fordblks) + static_cast<size_t>(getHeapLimit() - getHeapEnd());
 }
 
-// Out of memory: a failed allocation used to abort the program in the middle
-// of whatever it was doing, possibly a write, with the SD card's FAT cache not
-// flushed. Flush it (unmounting writes the cache back), tell the user and
-// leave once a button is pressed.
 void onOutOfMemory() {
     fatUnmount("sd");
     fatUnmount("fat");
     consoleDemoInit();
-    iprintf("PKTool ran out of memory.\n\nNothing more was written.\nPress any button to exit.\n");
+    iprintf("DS Y PKLab ran out of memory.\n\nNothing more was written.\nPress any button to exit.\n");
     for (;;) {
         swiWaitForVBlank();
         scanKeys();
@@ -104,7 +151,6 @@ void onOutOfMemory() {
 
 int main() {
     std::set_new_handler(onOutOfMemory);
-    // The main engine drives the top screen, the sub engine the bottom one.
     videoSetMode(MODE_5_2D);
     videoSetModeSub(MODE_5_2D);
     vramSetBankA(VRAM_A_MAIN_BG);
@@ -117,20 +163,23 @@ int main() {
     gfx::Canvas top(g_topBuffer);
     gfx::Canvas bottom(g_bottomBuffer);
 
-    // Boot splash while the SD card is mounted.
-    top.clear(gfx::rgb(12, 16, 30));
-    bottom.clear(gfx::rgb(12, 16, 30));
-    top.text(gfx::kFontLarge, 0, 80, gfx::kScreenWidth, gfx::Align::Center, "PKTool", gfx::rgb(238, 244, 255));
+    // Minimalist DS Dark boot splash while SD card mounts.
+    top.clear(gfx::rgb(21, 23, 28));
+    bottom.clear(gfx::rgb(21, 23, 28));
+    top.text(gfx::kFontLarge, 0, 80, gfx::kScreenWidth, gfx::Align::Center, "DS Y PKLab", gfx::rgb(238, 240, 246));
     top.text(gfx::kFontSmall, 0, 100, gfx::kScreenWidth, gfx::Align::Center, "Mounting SD card...",
-             gfx::rgb(140, 160, 206));
+             gfx::rgb(148, 156, 172));
     present(topVram, bottomVram);
 
     ui::Config config;
     config.storageReady = fatInitDefault();
     config.freeMemory = freeMemory;
-    // NitroFS gives read access to the sprite pack packed into PKTool.nds.
-    // It may change the current device, so restore the SD card afterwards:
-    // "/PKTOOL/..." paths (backups, saves) must keep pointing at the SD.
+
+    // On DSpico in DSi mode, explicitly prefer fat:/ (flashcart microSD) over sd:/ (console SD).
+    if (config.storageReady && (dirExists("fat:/_pico") || dirExists("fat:/roms"))) {
+        chdir("fat:/");
+    }
+
     char sdRoot[64] = "/";
     if (getcwd(sdRoot, sizeof(sdRoot)) == nullptr) {
         sdRoot[0] = '/';
@@ -138,22 +187,45 @@ int main() {
     }
     bool nitroReady = nitroFSInit(nullptr);
     chdir(sdRoot);
+
+    if (config.storageReady) {
+        std::string picoCfg = readPicoConfigText();
+        config.darkTheme = loadDarkThemeFromPico(picoCfg);
+        config.scanRoot = loadGamesFolderFromPico(picoCfg);
+        config.fallbackScanRoot = "/";
+
+        // Keep existing /PKTOOL data untouched if already present; otherwise store cleanly in /_pico/pklab.
+        if (fileExists("/PKTOOL/bank.bin") || fileExists("/PKTOOL/settings.ini")) {
+            config.dataDir = "/PKTOOL";
+        } else {
+            config.dataDir = "/_pico/pklab";
+        }
+    }
+
+    ui::detail::applyTheme(config.darkTheme);
+
     if (nitroReady) {
         config.spriteDirs.push_back("nitro:/sprites");
-        config.assetDirs.push_back("nitro:/");  // fonts/cjk.bin, lang/*.bin
+        config.assetDirs.push_back("nitro:/");
     }
-    config.spriteDirs.push_back("/PKTOOL/sprites");  // fallback: loaders without NitroFS
+    config.spriteDirs.push_back(config.dataDir + "/sprites");
+    config.spriteDirs.push_back("/PKTOOL/sprites");
+    config.assetDirs.push_back(config.dataDir);
     config.assetDirs.push_back("/PKTOOL");
     config.hardwareFade = true;
-    if (!isDSiMode()) {  // the DSi and the 3DS have no GBA slot
+    if (!isDSiMode()) {
         config.gbaSlot = &g_gbaSlot;
     }
-    BG_PALETTE[0] = ui::detail::kBackground & 0x7FFF;  // backdrop the fade blends towards
+
+    BG_PALETTE[0] = ui::detail::kBackground & 0x7FFF;
     BG_PALETTE_SUB[0] = ui::detail::kBackground & 0x7FFF;
     ui::App app(config);
 
-    keysSetRepeat(15, 3);  // held D-pad: first repeat after 1/4 s, then 20 per second
+    keysSetRepeat(15, 3);
     while (pmMainLoop()) {
+        BG_PALETTE[0] = ui::detail::kBackground & 0x7FFF;
+        BG_PALETTE_SUB[0] = ui::detail::kBackground & 0x7FFF;
+
         if (app.needsRedraw()) {
             app.draw(top, bottom);
             swiWaitForVBlank();
@@ -174,7 +246,7 @@ int main() {
             input.touchX = touch.px;
             input.touchY = touch.py;
         }
-        input.pressed &= 0x0FFF;  // buttons only (KEY_TOUCH and lid bits are handled above)
+        input.pressed &= 0x0FFF;
         input.repeated &= 0x0FFF;
         if (!app.update(input)) {
             break;
