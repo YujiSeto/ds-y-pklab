@@ -74,6 +74,9 @@ void drawBallEmblem(Canvas& c, int cx, int cy, int r, Color top, Color bottom) {
     c.hline(cx - r, cy, 2 * r + 1, ring);
     c.circle(cx, cy, r, ring);
     c.fillCircle(cx, cy, std::max(1, r / 3), btn);
+    if (r >= 10) {
+        c.fillCircle(cx, cy, std::max(1, r / 6), kAccent);
+    }
     c.circle(cx, cy, std::max(1, r / 3), ring);
 }
 
@@ -2485,9 +2488,34 @@ void App::draw(Canvas& top, Canvas& bottom) {
 void App::drawChrome(Canvas& c, const std::string& status, const std::string& badge, Color badgeColor,
                      Color statusColor) {
     c.grid(0, kBodyTop, gfx::kScreenWidth, gfx::kScreenHeight - kBodyTop, kBackground, kGridLine, 12);
+
+    // Unified DS Y Top Status Bar (matches DS Y Checkpoint & DS Y Updater!)
     c.fillRect(0, 0, gfx::kScreenWidth, kTitleHeight, kTitleBar);
-    c.text(kFontLarge, 0, 0, gfx::kScreenWidth, Align::Center, "DS Y PKLab", kText);
-    c.hline(10, kTitleHeight - 2, gfx::kScreenWidth - 20, kAccent);
+    c.hline(0, kTitleHeight - 1, gfx::kScreenWidth, kBorder);
+    drawBallEmblem(c, 10, 9, 5, kRed, rgb(246, 248, 252));
+    c.text(kFontLarge, 20, 0, 140, Align::Left, "DS Y PKLab", kText);
+
+    // Live HH:MM clock + real DS/DSi battery indicator on the right
+    std::time_t now = std::time(nullptr);
+    std::tm* lt = std::localtime(&now);
+    char clk[16];
+    if (lt != nullptr) std::snprintf(clk, sizeof(clk), "%02d:%02d", lt->tm_hour, lt->tm_min);
+    else               std::snprintf(clk, sizeof(clk), "--:--");
+    c.text(kFontSmall, 188, 2, 42, Align::Right, clk, kMuted);
+
+    int bars = 4;
+    bool chg = false;
+    if (config_.batteryStatus != nullptr) config_.batteryStatus(bars, chg);
+    const int bx = 235;
+    const int by = 5;
+    c.roundRect(bx, by, 16, 8, kBorderLight, 0);
+    c.fillRect(bx + 16, by + 2, 2, 4, kBorderLight);
+    Color batCol = chg ? kYellow : (bars <= 1 ? kRed : kGreen);
+    for (int i = 0; i < bars && i < 4; ++i) {
+        c.fillRect(bx + 2 + i * 3, by + 2, 2, 4, batCol);
+    }
+
+    // Sub-header context bar
     c.fillRect(0, kStatusTop, gfx::kScreenWidth, kStatusHeight, kStatusBar);
     c.hline(0, kBodyTop - 1, gfx::kScreenWidth, kBorder);
 
@@ -2498,10 +2526,6 @@ void App::drawChrome(Canvas& c, const std::string& status, const std::string& ba
         int x = gfx::kScreenWidth - badgeWidth - 4;
         c.fillCircle(x + 3, kStatusTop + 7, 2, badgeColor);
         c.text(kFontSmall, x + 8, kStatusTop + 1, badge, kMuted);
-    } else {
-        // Battery-style status pill, as in the reference design.
-        c.roundRect(gfx::kScreenWidth - 22, kStatusTop + 4, 16, 8, kBorderLight, 0);
-        c.fillRect(gfx::kScreenWidth - 20, kStatusTop + 6, 12, 4, kGreen);
     }
 }
 
@@ -2899,8 +2923,8 @@ void App::drawSummary(Canvas& c, const pokemon::Pokemon* p, bool badData, bool b
 // Drawing: screens
 
 void App::drawHome(Canvas& top, Canvas& bottom) {
-    drawChrome(top, "DS Y PKLab  \xE2\x80\xA2  " + std::string(config_.storageReady ? "SD card ready" : "No SD card"),
-               settings_.darkTheme ? "Dark" : "Light", kAccent);
+    drawChrome(top, config_.storageReady ? "SD card ready  \xC2\xB7  " + config_.scanRoot : "No SD card",
+               settings_.darkTheme ? "DS Dark" : "DS Light", kAccent);
     // Logo.
     drawBallEmblem(top, 128, 78, 26, kRed, rgb(246, 248, 252));
     top.text(kFontLarge, 0, 110, gfx::kScreenWidth, Align::Center, "DS Y PKLab", kText);

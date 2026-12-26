@@ -134,6 +134,20 @@ size_t freeMemory() {
     return static_cast<size_t>(info.fordblks) + static_cast<size_t>(getHeapLimit() - getHeapEnd());
 }
 
+void readBatteryStatus(int& outBars, bool& outCharging) {
+    uint32_t lvl = getBatteryLevel();
+    outCharging = (lvl & BIT(7)) != 0;
+    uint32_t raw = lvl & 0x0Fu;
+    if (isDSiMode()) {
+        if (raw >= 15)      outBars = 4;
+        else if (raw >= 11) outBars = 3;
+        else if (raw >= 7)  outBars = 2;
+        else                outBars = 1;
+    } else {
+        outBars = (raw > 1) ? 4 : 1;
+    }
+}
+
 void onOutOfMemory() {
     fatUnmount("sd");
     fatUnmount("fat");
@@ -174,6 +188,7 @@ int main() {
     ui::Config config;
     config.storageReady = fatInitDefault();
     config.freeMemory = freeMemory;
+    config.batteryStatus = readBatteryStatus;
 
     // On DSpico in DSi mode, explicitly prefer fat:/ (flashcart microSD) over sd:/ (console SD).
     if (config.storageReady && (dirExists("fat:/_pico") || dirExists("fat:/roms"))) {

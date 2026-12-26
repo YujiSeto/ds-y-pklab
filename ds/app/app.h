@@ -70,9 +70,11 @@ struct Config {
     bool hardwareFade = false;
     // Free heap in bytes (DS only; null elsewhere). Shown in the About box.
     size_t (*freeMemory)() = nullptr;
+    // Live DS/DSi battery readout (DS only; null on PC preview/tests).
+    void (*batteryStatus)(int& bars, bool& charging) = nullptr;
     // Inherited DS Y theme (from /_pico/config.json; overridden if set in settings.ini).
     bool darkTheme = true;
-    std::string version = "1.0.0";
+    std::string version = "1.0.1";
 };
 
 class App {
